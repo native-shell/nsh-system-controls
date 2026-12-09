@@ -62,7 +62,7 @@ jobs:
       - name: Skip a version already on crates.io
         run: |
           status=$(curl -s -o /dev/null -w '%{http_code}' \
-            -A "longbridge/nsh-system-controls release workflow" \
+            -A "native-shell/nsh-system-controls release workflow" \
             "https://crates.io/api/v1/crates/nsh-system-controls/$VERSION")
           if [[ "$status" == "200" ]]; then
             echo "::notice::nsh-system-controls $VERSION is already on crates.io"
