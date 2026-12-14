@@ -8,10 +8,10 @@
 //! is a native component this crate registers on iOS
 //! (`#[native_components(ios)]`, UIKit's controls) and Android
 //! (`#[native_components(android)]`, the framework's views in the crate's
-//! Java library). Where a platform has no such control, the element takes
-//! no room and shows nothing, so one layout holds both: the app shows
-//! `nsh/base`'s controls there, which also suit an app that styles its
-//! controls itself.
+//! Java library). Where a platform has no such control, or the system
+//! does not draw the app (a terminal), the element takes no room and shows
+//! nothing, so one layout holds both: the app shows `nsh/base`'s controls
+//! there, which also suit an app that styles its controls itself.
 
 mod date_time_picker;
 mod segmented_control;
@@ -24,7 +24,7 @@ mod ios;
 
 use nsh_core::{
     JsonValue,
-    element::{NativeView, global},
+    element::{NativeView, cell_size, global},
     i18n::Translations,
     platform::Os,
     prelude::*,
@@ -71,6 +71,14 @@ fn components(components: &nsh_platform_ios::Components) {
 #[native_components(android)]
 fn components(components: &nsh::Components) {
     android::register(components);
+}
+
+/// Whether the system draws the app on one of `oses`, so its own controls
+/// can show there: not in a terminal, whose Cells the system does not draw
+/// (on iOS or Android too, with no native views to make). It does not
+/// change.
+fn system_draws(oses: &[Os]) -> bool {
+    oses.contains(&os()) && cell_size().is_none()
 }
 
 /// The theme's `primary` in the appearance shown, as the controls take

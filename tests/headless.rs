@@ -10,7 +10,8 @@ use std::{
 use nsh_core::{
     ApproxTextEngine, EventKind, EventPayload, MountBatch, MountItem,
     element::{Root, declarations},
-    platform::{Appearance, Locale, Os, is_reserved_component},
+    geometry::Size,
+    platform::{Appearance, Idiom, Locale, Os, is_reserved_component},
     prelude::*,
 };
 use nsh_engine::{Engine, EngineConfig, Environment, MountSink};
@@ -31,12 +32,20 @@ impl MountSink for ChannelSink {
 
 /// Runs `root` on a phone of `os`.
 fn start(root: Root, os: Os) -> (Engine, Receiver<MountBatch>) {
-    let (tx, rx) = channel();
-    let config = EngineConfig {
-        environment: Environment {
+    start_in(
+        root,
+        Environment {
             os,
             ..Environment::default()
         },
+    )
+}
+
+/// Runs `root` in `environment`.
+fn start_in(root: Root, environment: Environment) -> (Engine, Receiver<MountBatch>) {
+    let (tx, rx) = channel();
+    let config = EngineConfig {
+        environment,
         ..EngineConfig::new(root)
     };
     let engine = Engine::start(config, || ApproxTextEngine, ChannelSink(tx)).unwrap();
@@ -359,6 +368,55 @@ fn the_date_time_picker_shows_nothing_off_mobile() {
             components(&batches, DATE_TIME_PICKER_COMPONENT).is_empty(),
             "{os:?}"
         );
+    }
+}
+
+// --- In a terminal -------------------------------------------------------------
+
+#[component]
+fn Controls() -> impl IntoElement {
+    view()
+        .child(segmented_control().items(vec![SegmentedControlItem::new("Light")]))
+        .child(switch())
+        .child(date_time_picker())
+        .child(text("Controls"))
+}
+
+/// A terminal on iOS or Android (Termux) draws its Cells itself, with no
+/// native views: the controls take no room and make no component there,
+/// as on the desktops.
+#[test]
+fn the_controls_show_nothing_in_a_terminal() {
+    for os in [Os::Ios, Os::Android] {
+        let terminal = Environment {
+            os,
+            idiom: Idiom::Terminal,
+            cell: Some(Size::new(px(8.0), px(16.0))),
+            ..Environment::default()
+        };
+        let (_engine, rx) = start_in(Root::of::<Controls>(), terminal);
+        let batches = until(&rx, |batch| shows(batch, "Controls"));
+        assert!(!batches.is_empty(), "{os:?}");
+        for component in [
+            SEGMENTED_CONTROL_COMPONENT,
+            SWITCH_COMPONENT,
+            DATE_TIME_PICKER_COMPONENT,
+        ] {
+            assert!(
+                components(&batches, component).is_empty(),
+                "{component} on {os:?}"
+            );
+        }
+    }
+    // Off a terminal, the same tree makes them.
+    let (_engine, rx) = start(Root::of::<Controls>(), Os::Ios);
+    let batches = until(&rx, |batch| shows(batch, "Controls"));
+    for component in [
+        SEGMENTED_CONTROL_COMPONENT,
+        SWITCH_COMPONENT,
+        DATE_TIME_PICKER_COMPONENT,
+    ] {
+        assert_eq!(components(&batches, component).len(), 1, "{component}");
     }
 }
 

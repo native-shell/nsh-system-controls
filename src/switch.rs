@@ -44,12 +44,12 @@ pub enum SwitchEvent {
 /// `style`; its size is the system's where the style leaves it open. It
 /// is on in its style's `accentColor` (`accent-*`), else in the theme's
 /// `primary` (the system's color without either). The
-/// desktops and the web have no such control: there it takes no room and
-/// shows nothing, and the app shows the setting with `nsh/base`'s
-/// `Switch`.
+/// desktops, the web and a terminal have no such control: there it takes
+/// no room and shows nothing, and the app shows the setting with
+/// `nsh/base`'s `Switch`.
 #[component]
 pub fn Switch(props: SwitchProps, cx: Scope<SwitchEvent>) -> impl IntoElement {
-    if !matches!(os(), Os::Ios | Os::Android) {
+    if !crate::system_draws(&[Os::Ios, Os::Android]) {
         return view().hidden().into_element();
     }
     // The control moves itself under the finger. Each flip bumps

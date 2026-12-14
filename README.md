@@ -16,7 +16,7 @@ Each control is the platform's own: UIKit's on iOS, the framework's on Android, 
 | `Switch` | `UISwitch` (Liquid Glass on iOS 26 and later) | The framework's switch drawn as Material 3's | - |
 | `DateTimePicker` | `UIDatePicker`, compact style | The value in a field that opens the system's date or time dialog | - |
 
-Where a platform has no such control (`-`), the element takes no room and shows nothing. Show `nsh/base`'s control there instead (see below).
+Where a platform has no such control (`-`), the element takes no room and shows nothing. So it does in a terminal, iOS's or Android's (Termux) included, where the system does not draw the app. Show `nsh/base`'s control there instead (see below).
 
 ## Install
 
@@ -62,14 +62,15 @@ export function Settings() {
 
 ### On the other platforms
 
-On the desktops and the web these elements show nothing, so pick the control by platform. The value and `onChange` stay the same:
+On the desktops, the web and in a terminal these elements show nothing, so pick the control by platform. The value and `onChange` stay the same:
 
 ```tsx
 import { platform, signal } from "nsh";
 import { Switch as BaseSwitch } from "nsh/base";
 import { Switch } from "nsh-system-controls";
 
-const hasSystemSwitch = platform.os === "ios" || platform.os === "android";
+const hasSystemSwitch =
+  (platform.os === "ios" || platform.os === "android") && platform.idiom !== "terminal";
 
 export function WifiSwitch() {
   const wifi = signal(true);

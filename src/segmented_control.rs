@@ -83,15 +83,15 @@ pub enum SegmentedControlEvent {
 /// and `style`; its size is the system's where the style leaves it open (a
 /// width the style gives is shared by the segments). New `items` change
 /// the segments in place, and the selection follows `selectedIndex`. Other
-/// platforms have no such control: there it takes no room and shows
-/// nothing, and the app shows its choice with `nsh/base`'s `ToggleGroup` or
-/// `RadioGroup`.
+/// platforms have no such control, nor does a terminal: there it takes no
+/// room and shows nothing, and the app shows its choice with `nsh/base`'s
+/// `ToggleGroup` or `RadioGroup`.
 #[component]
 pub fn SegmentedControl(
     props: SegmentedControlProps,
     cx: Scope<SegmentedControlEvent>,
 ) -> impl IntoElement {
-    if os() != Os::Ios {
+    if !crate::system_draws(&[Os::Ios]) {
         return view().hidden().into_element();
     }
     let items = props.items;
