@@ -4,8 +4,9 @@
 //! element by the factories registered on the views of the hosts nsh
 //! builds for the app.
 //!
-//! Each element's Java control takes its props as JSON text
-//! (`setProp(name, json)`) and tells its app through one listener, a
+//! Each element's Java control takes its props and commands as JSON text
+//! (`setProp(name, json)`, `command(name, json)`) and tells its app
+//! through one listener, a
 //! `java.util.function.BiConsumer<String, String>` implemented in Rust
 //! ([`nsh::proxy`]): `size` with `[width, height]` in dp, any other name an
 //! event with its JSON data (`Bridge.java`).
@@ -135,14 +136,18 @@ fn told(context: &ComponentContext, name: &str, json: &str) {
     }
 }
 
-impl NativeComponent for JavaControl {
-    fn view(&self) -> &GlobalRef {
-        &self.view
-    }
-
-    fn set_prop(&mut self, env: &mut JNIEnv<'_>, name: &str, value: Option<&JsonValue>) {
+impl JavaControl {
+    /// Calls the control's `method(name, json)` (`setProp`, `command`), with
+    /// `null` for no value.
+    fn call(
+        &self,
+        env: &mut JNIEnv<'_>,
+        method: &str,
+        name: &str,
+        value: Option<&JsonValue>,
+    ) -> nsh::jni::errors::Result<()> {
         let json = value.map(JsonValue::to_string);
-        let set = env.with_local_frame(4, |env| -> nsh::jni::errors::Result<()> {
+        env.with_local_frame(4, |env| -> nsh::jni::errors::Result<()> {
             let name = env.new_string(name)?;
             let json = match &json {
                 Some(json) => JObject::from(env.new_string(json)?),
@@ -150,14 +155,29 @@ impl NativeComponent for JavaControl {
             };
             env.call_method(
                 &self.control,
-                "setProp",
+                method,
                 "(Ljava/lang/String;Ljava/lang/String;)V",
                 &[JValue::Object(&name), JValue::Object(&json)],
             )?;
             Ok(())
-        });
-        if let Err(error) = set {
+        })
+    }
+}
+
+impl NativeComponent for JavaControl {
+    fn view(&self) -> &GlobalRef {
+        &self.view
+    }
+
+    fn set_prop(&mut self, env: &mut JNIEnv<'_>, name: &str, value: Option<&JsonValue>) {
+        if let Err(error) = self.call(env, "setProp", name, value) {
             log::warn!("nsh-system-controls: prop `{name}` was not set: {error}");
+        }
+    }
+
+    fn command(&mut self, env: &mut JNIEnv<'_>, name: &str, args: &JsonValue) {
+        if let Err(error) = self.call(env, "command", name, Some(args)) {
+            log::warn!("nsh-system-controls: command `{name}` was not run: {error}");
         }
     }
 }

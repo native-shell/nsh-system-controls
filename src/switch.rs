@@ -9,6 +9,10 @@ use nsh_core::{
 
 use crate::SWITCH_COMPONENT;
 
+/// The command that shows the app's value (a JSON bool) again: sent after
+/// the app turned a flip down.
+const SET_VALUE: &str = "setValue";
+
 /// The props of [`Switch`].
 #[derive(Debug, Clone, PartialEq, Props)]
 pub struct SwitchProps {
@@ -52,14 +56,15 @@ pub fn Switch(props: SwitchProps, cx: Scope<SwitchEvent>) -> impl IntoElement {
     if !crate::system_draws(&[Os::Ios, Os::Android]) {
         return view().hidden().into_element();
     }
-    // The control moves itself under the finger. Each flip bumps
-    // `revision` after the app has heard it, and the switch then shows
-    // `checked` again: a value the app keeps (it turned the flip down)
-    // moves it back, as an unchanged `checked` is not sent again.
-    let flips = signal(0u32);
+    // The control moves itself under the finger, and the app answers the
+    // flip by setting `checked` or not. Once it has answered, a flip it
+    // turned down is undone with the `setValue` command: an unchanged
+    // `checked` is not sent again, and a command, unlike a second prop,
+    // reaches the switch after the props sent before it.
+    let handle = element_ref();
     let switch = native(SWITCH_COMPONENT)
+        .element_ref(&handle)
         .prop("checked", move || JsonValue::Bool(props.checked.get()))
-        .prop("revision", move || JsonValue::from(flips.get()))
         .prop("disabled", move || JsonValue::Bool(props.disabled.get()))
         .prop("accessibilityLabel", move || {
             props
@@ -75,7 +80,12 @@ pub fn Switch(props: SwitchProps, cx: Scope<SwitchEvent>) -> impl IntoElement {
                 && let Some(checked) = event.data.as_bool()
             {
                 cx.emit(SwitchEvent::Change(checked));
-                flips.update(|n| *n = n.wrapping_add(1));
+                after_answer(move || {
+                    let value = props.checked.get_untracked();
+                    if value != checked {
+                        handle.command(SET_VALUE, JsonValue::Bool(value));
+                    }
+                });
             }
         })
         .into_element()

@@ -8,7 +8,7 @@ use std::{
 };
 
 use nsh_core::{
-    ApproxTextEngine, EventKind, EventPayload, MountBatch, MountItem,
+    ApproxTextEngine, Command, EventKind, EventPayload, MountBatch, MountItem,
     element::{Root, declarations},
     geometry::Size,
     platform::{Appearance, Idiom, Locale, Os, is_reserved_component},
@@ -97,6 +97,34 @@ fn component_prop(batches: &[MountBatch], id: u32, key: &str) -> Option<Value> {
         .flatten()
         .rfind(|(name, _)| &**name == key)
         .and_then(|(_, value)| value.clone())
+}
+
+/// The native commands element `id` got in `batches`, in order.
+fn native_commands(batches: &[MountBatch], id: u32) -> Vec<(String, Value)> {
+    batches
+        .iter()
+        .flat_map(|batch| &batch.items)
+        .filter_map(|item| match item {
+            MountItem::Command {
+                id: c,
+                command: Command::Native { name, args },
+            } if *c == id => Some((name.to_string(), args.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Whether any of `batches` sets the prop `key` of element `id`.
+fn sets_prop(batches: &[MountBatch], id: u32, key: &str) -> bool {
+    batches
+        .iter()
+        .flat_map(|batch| &batch.items)
+        .any(|item| match item {
+            MountItem::ComponentProps { id: c, props } => {
+                *c == id && props.iter().any(|(name, _)| &**name == key)
+            }
+            _ => false,
+        })
 }
 
 /// The user's action on native component `id`: its event `name`.
@@ -208,9 +236,10 @@ fn Switches() -> impl IntoElement {
 }
 
 /// The switch is the system's on iOS and Android: its value, `disabled`
-/// and label reach it, the user's flip comes back as `onChange`, the app's
-/// new value reaches the same switch, and a flip the app has heard bumps
-/// `revision`, so the switch shows a value the app kept again.
+/// and label reach it, the user's flip comes back as `onChange` and the
+/// app's new value reaches the same switch. The value is one prop; a flip
+/// the app turned down is undone with the `setValue` command once the app
+/// has answered, and a flip it took sends no command.
 #[test]
 fn the_switch_is_the_systems_on_mobile_and_follows_the_app() {
     for os in [Os::Ios, Os::Android] {
@@ -235,7 +264,7 @@ fn the_switch_is_the_systems_on_mobile_and_follows_the_app() {
         );
         // No theme here: the system's color.
         assert_eq!(component_prop(&initial, on, "tint"), Some(json!(null)));
-        // The app follows the flip.
+        // The app takes the flip: the new value, and no command.
         native_event(&engine, on, "change", json!(true));
         let updates = until(&rx, |batch| shows(batch, "On: true"));
         assert_eq!(
@@ -243,21 +272,27 @@ fn the_switch_is_the_systems_on_mobile_and_follows_the_app() {
             Some(json!(true)),
             "{os:?}"
         );
-        // The app keeps its value: the switch is told it again.
+        // The app turns the flip down: its value, again, as a command.
         native_event(&engine, locked, "change", json!(true));
         let kept = until(&rx, |batch| {
-            component_prop(std::slice::from_ref(batch), locked, "revision").is_some()
+            !native_commands(std::slice::from_ref(batch), locked).is_empty()
         });
         assert_eq!(
-            component_prop(&kept, locked, "revision"),
-            Some(json!(1)),
+            native_commands(&kept, locked),
+            [("setValue".to_owned(), json!(false))],
             "{os:?}"
         );
-        assert_eq!(
-            component_prop(&kept, locked, "checked"),
-            None,
-            "the kept value stays as it was on {os:?}"
+        assert!(
+            !sets_prop(&kept, locked, "checked"),
+            "the kept value is not sent as a prop on {os:?}"
         );
+        // Nothing else follows: the flip the app took sent no command.
+        let rest = until(&rx, |_| false);
+        for batches in [&initial, &updates, &kept, &rest] {
+            assert!(native_commands(batches, on).is_empty(), "{os:?}");
+            assert!(!sets_prop(batches, on, "revision"), "{os:?}");
+            assert!(!sets_prop(batches, locked, "revision"), "{os:?}");
+        }
     }
 }
 
