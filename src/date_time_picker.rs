@@ -203,16 +203,16 @@ pub enum DateTimePickerEvent {
 /// bounds (`min`, `max`) and the minutes' step (`minuteInterval`), names it
 /// for screen readers (`accessibilityLabel`), hears the user's pick
 /// (`onChange`) and places the picker with its `class` and `style`; its
-/// size is the system's where the style leaves it open. The desktops and
-/// the web have no such control: there it takes no room and shows
-/// nothing, and the app picks with `nsh/base`'s `DatePicker` and
+/// size is the system's where the style leaves it open. The desktops, the
+/// web and a terminal have no such control: there it takes no room and
+/// shows nothing, and the app picks with `nsh/base`'s `DatePicker` and
 /// `TimeField`.
 #[component]
 pub fn DateTimePicker(
     props: DateTimePickerProps,
     cx: Scope<DateTimePickerEvent>,
 ) -> impl IntoElement {
-    if !matches!(os(), Os::Ios | Os::Android) {
+    if !crate::system_draws(&[Os::Ios, Os::Android]) {
         return view().hidden().into_element();
     }
     let mode = props.mode;

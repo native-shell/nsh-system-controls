@@ -2,9 +2,10 @@
 //! (Liquid Glass when linked against the iOS 26 SDK and run on iOS 26 or
 //! later), its motion, haptics and VoiceOver. The app places it and owns the
 //! value; the component reports the switch's own size for what the style
-//! leaves open and the user's flip as `change` with the value it asks for.
-//! It is on in the style's `accentColor`, else the theme's `primary`
-//! (`tint`).
+//! leaves open and the user's flip as `change` with the value it asks for,
+//! and shows the app's value again on `setValue` (a flip the app turned
+//! down). It is on in the style's `accentColor`, else the theme's
+//! `primary` (`tint`).
 
 use std::{ptr::NonNull, rc::Rc};
 
@@ -31,7 +32,7 @@ fn parse_tint(value: Option<&JsonValue>) -> Option<nsh_core::Color> {
 
 struct SystemSwitch {
     switch: Retained<UISwitch>,
-    /// The app's value, which a `revision` shows again.
+    /// The app's value (`checked`, or `setValue`'s).
     on: bool,
     /// The theme's color (`tint`).
     tint: Option<nsh_core::Color>,
@@ -70,8 +71,6 @@ impl NativeComponent for SystemSwitch {
                 self.on = value.and_then(JsonValue::as_bool).unwrap_or(false);
                 self.show();
             }
-            // A flip the app has heard: a value it kept moves the switch back.
-            "revision" => self.show(),
             "disabled" => {
                 let disabled = value.and_then(JsonValue::as_bool).unwrap_or(false);
                 self.switch.setEnabled(!disabled);
@@ -92,6 +91,16 @@ impl NativeComponent for SystemSwitch {
                 self.paint();
             }
             _ => {}
+        }
+    }
+
+    fn command(&mut self, name: &str, args: &JsonValue) {
+        // A flip the app turned down: its value moves the switch back.
+        if name == "setValue"
+            && let Some(on) = args.as_bool()
+        {
+            self.on = on;
+            self.show();
         }
     }
 }

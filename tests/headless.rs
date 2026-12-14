@@ -8,9 +8,10 @@ use std::{
 };
 
 use nsh_core::{
-    ApproxTextEngine, EventKind, EventPayload, MountBatch, MountItem,
+    ApproxTextEngine, Command, EventKind, EventPayload, MountBatch, MountItem,
     element::{Root, declarations},
-    platform::{Appearance, Locale, Os, is_reserved_component},
+    geometry::Size,
+    platform::{Appearance, Idiom, Locale, Os, is_reserved_component},
     prelude::*,
 };
 use nsh_engine::{Engine, EngineConfig, Environment, MountSink};
@@ -31,12 +32,20 @@ impl MountSink for ChannelSink {
 
 /// Runs `root` on a phone of `os`.
 fn start(root: Root, os: Os) -> (Engine, Receiver<MountBatch>) {
-    let (tx, rx) = channel();
-    let config = EngineConfig {
-        environment: Environment {
+    start_in(
+        root,
+        Environment {
             os,
             ..Environment::default()
         },
+    )
+}
+
+/// Runs `root` in `environment`.
+fn start_in(root: Root, environment: Environment) -> (Engine, Receiver<MountBatch>) {
+    let (tx, rx) = channel();
+    let config = EngineConfig {
+        environment,
         ..EngineConfig::new(root)
     };
     let engine = Engine::start(config, || ApproxTextEngine, ChannelSink(tx)).unwrap();
@@ -88,6 +97,34 @@ fn component_prop(batches: &[MountBatch], id: u32, key: &str) -> Option<Value> {
         .flatten()
         .rfind(|(name, _)| &**name == key)
         .and_then(|(_, value)| value.clone())
+}
+
+/// The native commands element `id` got in `batches`, in order.
+fn native_commands(batches: &[MountBatch], id: u32) -> Vec<(String, Value)> {
+    batches
+        .iter()
+        .flat_map(|batch| &batch.items)
+        .filter_map(|item| match item {
+            MountItem::Command {
+                id: c,
+                command: Command::Native { name, args },
+            } if *c == id => Some((name.to_string(), args.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Whether any of `batches` sets the prop `key` of element `id`.
+fn sets_prop(batches: &[MountBatch], id: u32, key: &str) -> bool {
+    batches
+        .iter()
+        .flat_map(|batch| &batch.items)
+        .any(|item| match item {
+            MountItem::ComponentProps { id: c, props } => {
+                *c == id && props.iter().any(|(name, _)| &**name == key)
+            }
+            _ => false,
+        })
 }
 
 /// The user's action on native component `id`: its event `name`.
@@ -199,9 +236,10 @@ fn Switches() -> impl IntoElement {
 }
 
 /// The switch is the system's on iOS and Android: its value, `disabled`
-/// and label reach it, the user's flip comes back as `onChange`, the app's
-/// new value reaches the same switch, and a flip the app has heard bumps
-/// `revision`, so the switch shows a value the app kept again.
+/// and label reach it, the user's flip comes back as `onChange` and the
+/// app's new value reaches the same switch. The value is one prop; a flip
+/// the app turned down is undone with the `setValue` command once the app
+/// has answered, and a flip it took sends no command.
 #[test]
 fn the_switch_is_the_systems_on_mobile_and_follows_the_app() {
     for os in [Os::Ios, Os::Android] {
@@ -226,7 +264,7 @@ fn the_switch_is_the_systems_on_mobile_and_follows_the_app() {
         );
         // No theme here: the system's color.
         assert_eq!(component_prop(&initial, on, "tint"), Some(json!(null)));
-        // The app follows the flip.
+        // The app takes the flip: the new value, and no command.
         native_event(&engine, on, "change", json!(true));
         let updates = until(&rx, |batch| shows(batch, "On: true"));
         assert_eq!(
@@ -234,21 +272,27 @@ fn the_switch_is_the_systems_on_mobile_and_follows_the_app() {
             Some(json!(true)),
             "{os:?}"
         );
-        // The app keeps its value: the switch is told it again.
+        // The app turns the flip down: its value, again, as a command.
         native_event(&engine, locked, "change", json!(true));
         let kept = until(&rx, |batch| {
-            component_prop(std::slice::from_ref(batch), locked, "revision").is_some()
+            !native_commands(std::slice::from_ref(batch), locked).is_empty()
         });
         assert_eq!(
-            component_prop(&kept, locked, "revision"),
-            Some(json!(1)),
+            native_commands(&kept, locked),
+            [("setValue".to_owned(), json!(false))],
             "{os:?}"
         );
-        assert_eq!(
-            component_prop(&kept, locked, "checked"),
-            None,
-            "the kept value stays as it was on {os:?}"
+        assert!(
+            !sets_prop(&kept, locked, "checked"),
+            "the kept value is not sent as a prop on {os:?}"
         );
+        // Nothing else follows: the flip the app took sent no command.
+        let rest = until(&rx, |_| false);
+        for batches in [&initial, &updates, &kept, &rest] {
+            assert!(native_commands(batches, on).is_empty(), "{os:?}");
+            assert!(!sets_prop(batches, on, "revision"), "{os:?}");
+            assert!(!sets_prop(batches, locked, "revision"), "{os:?}");
+        }
     }
 }
 
@@ -359,6 +403,55 @@ fn the_date_time_picker_shows_nothing_off_mobile() {
             components(&batches, DATE_TIME_PICKER_COMPONENT).is_empty(),
             "{os:?}"
         );
+    }
+}
+
+// --- In a terminal -------------------------------------------------------------
+
+#[component]
+fn Controls() -> impl IntoElement {
+    view()
+        .child(segmented_control().items(vec![SegmentedControlItem::new("Light")]))
+        .child(switch())
+        .child(date_time_picker())
+        .child(text("Controls"))
+}
+
+/// A terminal on iOS or Android (Termux) draws its Cells itself, with no
+/// native views: the controls take no room and make no component there,
+/// as on the desktops.
+#[test]
+fn the_controls_show_nothing_in_a_terminal() {
+    for os in [Os::Ios, Os::Android] {
+        let terminal = Environment {
+            os,
+            idiom: Idiom::Terminal,
+            cell: Some(Size::new(px(8.0), px(16.0))),
+            ..Environment::default()
+        };
+        let (_engine, rx) = start_in(Root::of::<Controls>(), terminal);
+        let batches = until(&rx, |batch| shows(batch, "Controls"));
+        assert!(!batches.is_empty(), "{os:?}");
+        for component in [
+            SEGMENTED_CONTROL_COMPONENT,
+            SWITCH_COMPONENT,
+            DATE_TIME_PICKER_COMPONENT,
+        ] {
+            assert!(
+                components(&batches, component).is_empty(),
+                "{component} on {os:?}"
+            );
+        }
+    }
+    // Off a terminal, the same tree makes them.
+    let (_engine, rx) = start(Root::of::<Controls>(), Os::Ios);
+    let batches = until(&rx, |batch| shows(batch, "Controls"));
+    for component in [
+        SEGMENTED_CONTROL_COMPONENT,
+        SWITCH_COMPONENT,
+        DATE_TIME_PICKER_COMPONENT,
+    ] {
+        assert_eq!(components(&batches, component).len(), 1, "{component}");
     }
 }
 

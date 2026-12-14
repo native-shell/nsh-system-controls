@@ -44,7 +44,7 @@ public final class SwitchComponent {
     private Integer accent;
     /** Material 3's colors in the appearance shown. */
     private int primary, onPrimary, outline, container;
-    /** The app's value ({@code checked}), which a {@code revision} shows again. */
+    /** The app's value ({@code checked}, or {@code setValue}'s). */
     private boolean appOn;
     /** The app's value is being shown: no {@code change} for it. */
     private boolean applying;
@@ -102,10 +102,6 @@ public final class SwitchComponent {
                 appOn = Boolean.TRUE.equals(value);
                 show();
                 break;
-            case "revision":
-                // A flip the app has heard: a value it kept moves the switch back.
-                show();
-                break;
             case "disabled":
                 boolean disabled = Boolean.TRUE.equals(value);
                 control.setEnabled(!disabled);
@@ -136,6 +132,21 @@ public final class SwitchComponent {
                 break;
             default:
                 break;
+        }
+    }
+
+    /**
+     * Command {@code name}: {@code setValue} with the app's value (a JSON bool) after a flip the app turned down,
+     * which moves the switch back.
+     *
+     * @param name the command
+     * @param json its arguments as JSON
+     */
+    public void command(String name, String json) {
+        Object value = Bridge.parse(json);
+        if ("setValue".equals(name) && value instanceof Boolean) {
+            appOn = (Boolean) value;
+            show();
         }
     }
 
