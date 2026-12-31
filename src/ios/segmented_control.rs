@@ -51,19 +51,20 @@ fn parse_items(items: &[JsonValue]) -> Vec<Segment> {
 }
 
 /// The control's selected index for `selected` among `count` segments:
-/// none (`UISegmentedControlNoSegment`) past the last.
-fn selected_segment(selected: u64, count: usize) -> isize {
-    if (selected as usize) < count {
-        selected as isize
-    } else {
-        objc2_ui_kit::UISegmentedControlNoSegment as isize
+/// `UISegmentedControlNoSegment` for none, or one past the last (the new
+/// `items` are still to come).
+fn selected_segment(selected: Option<u64>, count: usize) -> isize {
+    match selected {
+        Some(selected) if (selected as usize) < count => selected as isize,
+        _ => objc2_ui_kit::UISegmentedControlNoSegment as isize,
     }
 }
 
 struct SystemSegmentedControl {
     control: Retained<UISegmentedControl>,
     segments: Vec<Segment>,
-    selected: u64,
+    /// The selected segment, by index; `None` selects none.
+    selected: Option<u64>,
     context: ComponentContext,
 }
 
@@ -154,7 +155,7 @@ impl NativeComponent for SystemSegmentedControl {
                 self.set_segments(segments);
             }
             "selectedIndex" => {
-                self.selected = value.and_then(JsonValue::as_u64).unwrap_or(0);
+                self.selected = value.and_then(JsonValue::as_u64);
                 self.sync_selection();
             }
             "disabled" => {
@@ -162,6 +163,14 @@ impl NativeComponent for SystemSegmentedControl {
                 self.control.setEnabled(!disabled);
             }
             _ => {}
+        }
+    }
+
+    fn command(&mut self, name: &str, args: &JsonValue) {
+        // A choice the app turned down: its value moves the selection back.
+        if name == crate::SET_VALUE {
+            self.selected = args.as_u64();
+            self.sync_selection();
         }
     }
 }
@@ -193,7 +202,7 @@ pub(crate) fn factory() -> ComponentFactory {
         Box::new(SystemSegmentedControl {
             control,
             segments: Vec::new(),
-            selected: 0,
+            selected: None,
             context,
         }) as Box<dyn NativeComponent>
     })
@@ -230,9 +239,10 @@ mod tests {
     }
 
     #[test]
-    fn an_index_past_the_segments_selects_none() {
-        assert_eq!(selected_segment(1, 2), 1);
-        assert_eq!(selected_segment(2, 2), -1);
-        assert_eq!(selected_segment(0, 0), -1);
+    fn no_index_or_one_past_the_segments_selects_none() {
+        assert_eq!(selected_segment(Some(1), 2), 1);
+        assert_eq!(selected_segment(Some(2), 2), -1);
+        assert_eq!(selected_segment(Some(0), 0), -1);
+        assert_eq!(selected_segment(None, 2), -1);
     }
 }

@@ -143,21 +143,21 @@ fn native_event(engine: &Engine, id: u32, name: &str, data: Value) {
 
 #[component]
 fn Segments() -> impl IntoElement {
-    let selected = signal(0u32);
+    let selected = signal(SharedString::from("light"));
     let items = signal(vec![
-        SegmentedControlItem::new("Light").icon("sun.max"),
-        SegmentedControlItem::new("Dark"),
+        SegmentedControlItem::new("light", "Light").icon("sun.max"),
+        SegmentedControlItem::new("dark", "Dark"),
     ]);
     view()
         .child(
             segmented_control()
                 .items(move || items.get())
-                .selected_index(move || selected.get())
-                .on_change(move |index: &u32| {
-                    selected.set(*index);
+                .value(move || Some(selected.get()))
+                .on_change(move |value: &SharedString| {
+                    selected.set(value.clone());
                     items.set(vec![
-                        SegmentedControlItem::new("Light").icon("sun.max"),
-                        SegmentedControlItem::new("Dark").disabled(true),
+                        SegmentedControlItem::new("light", "Light").icon("sun.max"),
+                        SegmentedControlItem::new("dark", "Dark").disabled(true),
                     ]);
                 }),
         )
@@ -165,12 +165,13 @@ fn Segments() -> impl IntoElement {
 }
 
 /// The segmented control is the system's on iOS: its segments and
-/// selection reach it, the user's choice comes back as `onChange` and the
-/// app's new props reach the same control.
+/// selection (the index of the value's segment) reach it, the user's choice
+/// comes back as `onChange` with the segment's value and the app's new
+/// props reach the same control. A choice the app took sends no command.
 #[test]
 fn the_segmented_control_is_the_systems_on_ios_and_reports_the_choice() {
     let (engine, rx) = start(Root::of::<Segments>(), Os::Ios);
-    let initial = until(&rx, |batch| shows(batch, "Selected: 0"));
+    let initial = until(&rx, |batch| shows(batch, "Selected: light"));
     let control = components(&initial, SEGMENTED_CONTROL_COMPONENT)[0];
     assert_eq!(
         component_prop(&initial, control, "items"),
@@ -185,7 +186,7 @@ fn the_segmented_control_is_the_systems_on_ios_and_reports_the_choice() {
         Some(json!(false))
     );
     native_event(&engine, control, "change", json!(1));
-    let updates = until(&rx, |batch| shows(batch, "Selected: 1"));
+    let updates = until(&rx, |batch| shows(batch, "Selected: dark"));
     assert_eq!(
         component_prop(&updates, control, "selectedIndex"),
         Some(json!(1))
@@ -197,6 +198,99 @@ fn the_segmented_control_is_the_systems_on_ios_and_reports_the_choice() {
             { "title": "Dark", "disabled": true },
         ]))
     );
+    let rest = until(&rx, |_| false);
+    for batches in [&initial, &updates, &rest] {
+        assert!(native_commands(batches, control).is_empty());
+    }
+}
+
+#[component]
+fn KeptSegments() -> impl IntoElement {
+    let chosen = signal(SharedString::from("none"));
+    let items = || {
+        vec![
+            SegmentedControlItem::new("light", "Light"),
+            SegmentedControlItem::new("dark", "Dark"),
+        ]
+    };
+    view()
+        .child(
+            segmented_control()
+                .items(items())
+                .value(Some("light".into()))
+                .on_change(move |value: &SharedString| chosen.set(value.clone())),
+        )
+        // No value: none is selected.
+        .child(segmented_control().items(items()).disabled(true))
+        .child(text(move || format!("Asked for: {}", chosen.get())))
+}
+
+/// A choice the app turns down is undone with the `setValue` command once
+/// the app has answered: the unchanged index is not sent again as a prop.
+#[test]
+fn a_choice_the_app_turns_down_moves_the_selection_back() {
+    let (engine, rx) = start(Root::of::<KeptSegments>(), Os::Ios);
+    let initial = until(&rx, |batch| shows(batch, "Asked for: none"));
+    let by_disabled = |disabled: bool| {
+        components(&initial, SEGMENTED_CONTROL_COMPONENT)
+            .into_iter()
+            .find(|&id| component_prop(&initial, id, "disabled") == Some(json!(disabled)))
+            .unwrap()
+    };
+    let (control, unset) = (by_disabled(false), by_disabled(true));
+    assert_eq!(
+        component_prop(&initial, control, "selectedIndex"),
+        Some(json!(0))
+    );
+    assert_eq!(
+        component_prop(&initial, unset, "selectedIndex"),
+        Some(json!(null))
+    );
+    native_event(&engine, control, "change", json!(1));
+    let updates = until(&rx, |_| false);
+    assert!(updates.iter().any(|batch| shows(batch, "Asked for: dark")));
+    assert_eq!(
+        native_commands(&updates, control),
+        [("setValue".to_owned(), json!(0))]
+    );
+    assert!(!sets_prop(&updates, control, "selectedIndex"));
+    // No segment has the index: nothing is reported.
+    native_event(&engine, control, "change", json!(5));
+    assert!(native_commands(&until(&rx, |_| false), control).is_empty());
+}
+
+#[component]
+fn MovedSegments() -> impl IntoElement {
+    let reversed = signal(false);
+    spawn(async move { reversed.set(true) });
+    view()
+        .child(
+            segmented_control()
+                .items(move || {
+                    let mut items = vec![
+                        SegmentedControlItem::new("light", "Light"),
+                        SegmentedControlItem::new("dark", "Dark"),
+                    ];
+                    if reversed.get() {
+                        items.reverse();
+                    }
+                    items
+                })
+                .value(Some("light".into())),
+        )
+        .child(text(move || format!("Reversed: {}", reversed.get())))
+}
+
+/// The selection stays with the value's segment as the segments move.
+#[test]
+fn the_selection_follows_its_segment() {
+    let (_engine, rx) = start(Root::of::<MovedSegments>(), Os::Ios);
+    let batches = until(&rx, |batch| shows(batch, "Reversed: true"));
+    let control = components(&batches, SEGMENTED_CONTROL_COMPONENT)[0];
+    assert_eq!(
+        component_prop(&batches, control, "selectedIndex"),
+        Some(json!(1))
+    );
 }
 
 /// Elsewhere the segmented control takes no room and makes no component.
@@ -204,7 +298,7 @@ fn the_segmented_control_is_the_systems_on_ios_and_reports_the_choice() {
 fn the_segmented_control_shows_nothing_off_ios() {
     for os in [Os::Android, Os::MacOs, Os::Web] {
         let (_engine, rx) = start(Root::of::<Segments>(), os);
-        let batches = until(&rx, |batch| shows(batch, "Selected: 0"));
+        let batches = until(&rx, |batch| shows(batch, "Selected: light"));
         assert!(
             components(&batches, SEGMENTED_CONTROL_COMPONENT).is_empty(),
             "{os:?}"
@@ -411,7 +505,7 @@ fn the_date_time_picker_shows_nothing_off_mobile() {
 #[component]
 fn Controls() -> impl IntoElement {
     view()
-        .child(segmented_control().items(vec![SegmentedControlItem::new("Light")]))
+        .child(segmented_control().items(vec![SegmentedControlItem::new("light", "Light")]))
         .child(switch())
         .child(date_time_picker())
         .child(text("Controls"))
@@ -507,9 +601,9 @@ fn the_controls_follow_the_apps_appearance_and_language() {
 
 // --- The TSX face ------------------------------------------------------------
 
-/// TSX imports the controls from `nsh-system-controls` with the props,
-/// events and types they had in `nsh/mobile`, and their native components
-/// are the crate's own: names under `nsh/` are NSH's.
+/// TSX imports the controls from `nsh-system-controls` with their props,
+/// events and types, and their native components are the crate's own: names
+/// under `nsh/` are NSH's.
 #[test]
 fn tsx_gets_the_controls_with_their_props_and_types() {
     let registry = nsh_system_controls::__nsh_native_module();
@@ -518,8 +612,6 @@ fn tsx_gets_the_controls_with_their_props_and_types() {
         "export declare const SegmentedControl: ((props: SegmentedControlProps) => JSX.Element);",
         "export interface SegmentedControlItem {",
         "  items?: (SegmentedControlItem)[];",
-        "  selectedIndex?: number;",
-        "  onChange?: (event: { index: number }) => void;",
         "export declare const Switch: ((props: SwitchProps) => JSX.Element);",
         "  checked?: boolean;",
         "  accessibilityLabel?: string | null;",
@@ -531,6 +623,18 @@ fn tsx_gets_the_controls_with_their_props_and_types() {
         "  onChange?: (event: { value: string }) => void;",
     ] {
         assert!(declared.contains(wanted), "no {wanted} in\n{declared}");
+    }
+    // The segmented control's value is named as `nsh/base`'s `Select`'s.
+    let props = declared
+        .split_once("export interface SegmentedControlProps")
+        .and_then(|(_, rest)| rest.split_once("\n}"))
+        .map(|(props, _)| props)
+        .unwrap();
+    for wanted in [
+        "  value?: string | null;",
+        "  onChange?: (event: { value: string }) => void;",
+    ] {
+        assert!(props.contains(wanted), "no {wanted} in\n{props}");
     }
     for name in [
         SEGMENTED_CONTROL_COMPONENT,
