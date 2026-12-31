@@ -35,16 +35,19 @@ import { signal, View } from "nsh";
 import { DateTimePicker, SegmentedControl, Switch } from "nsh-system-controls";
 
 export function Settings() {
-  const appearance = signal(0);
+  const appearance = signal("light");
   const wifi = signal(true);
   const at = signal("2026-11-17T09:30");
 
   return (
     <View class="gap-4 p-4">
       <SegmentedControl
-        items={[{ title: "Light", icon: "sun.max" }, { title: "Dark", icon: "moon" }]}
-        selectedIndex={appearance()}
-        onChange={({ index }) => appearance.set(index)}
+        items={[
+          { value: "light", title: "Light", icon: "sun.max" },
+          { value: "dark", title: "Dark", icon: "moon" },
+        ]}
+        value={appearance()}
+        onChange={({ value }) => appearance.set(value)}
       />
       <Switch accessibilityLabel="Wi-Fi" checked={wifi()} onChange={({ checked }) => wifi.set(checked)} />
       <DateTimePicker
@@ -113,18 +116,18 @@ use nsh_system_controls::{
 
 #[component]
 pub fn Settings() -> impl IntoElement {
-    let appearance = signal(0u32);
+    let appearance = signal(SharedString::from("light"));
     let wifi = signal(true);
     let at = signal(DateTimePickerValue::parse("2026-11-17T09:30").unwrap());
     view()
         .child(
             segmented_control()
                 .items(vec![
-                    SegmentedControlItem::new("Light").icon("sun.max"),
-                    SegmentedControlItem::new("Dark").icon("moon"),
+                    SegmentedControlItem::new("light", "Light").icon("sun.max"),
+                    SegmentedControlItem::new("dark", "Dark").icon("moon"),
                 ])
-                .selected_index(move || appearance.get())
-                .on_change(move |index: &u32| appearance.set(*index)),
+                .value(move || Some(appearance.get()))
+                .on_change(move |value: &SharedString| appearance.set(value.clone())),
         )
         .child(
             switch()
@@ -151,13 +154,15 @@ Picks one of a few options in place. iOS only.
 | Prop | Rust | Type | Default | Description |
 |---|---|---|---|---|
 | `items` | `.items(..)` | `SegmentedControlItem[]` | `[]` | The segments, in order. |
-| `selectedIndex` | `.selected_index(..)` | `number` | `0` | The selected segment; an index past the segments selects none. |
+| `value` | `.value(..)` | `string \| null` | `null` | The selected segment's `value`; `null`, or a value no segment has, selects none. |
 | `disabled` | `.disabled(..)` | `boolean` | `false` | No segment can be chosen: the system dims the control. |
-| `onChange` | `.on_change(\|index: &u32\| ..)` | `({ index }) => void` | | The user chose another segment. The control shows the choice at once; the app sets `selectedIndex`. |
+| `onChange` | `.on_change(\|value: &SharedString\| ..)` | `({ value }) => void` | | The user chose another segment: its `value`. The control shows the choice at once; the app sets `value`. |
 
-A `SegmentedControlItem` has a `title` (what the segment shows and what VoiceOver says), an optional `icon` (an [SF Symbol](https://developer.apple.com/sf-symbols/) shown in place of the title) and `disabled`. In Rust: `SegmentedControlItem::new(title).icon(name).disabled(true)`.
+`items`, `value` and `onChange` are named as those of `nsh/base`'s `Select`, so an app that shows a `Select` on the other platforms needs no index adapter (a `Select` with a clear button also reports `null`). A value the app keeps (it turns the choice down) moves the selection back.
 
-New `items` change the segments in place: the same number of segments keeps the control as it is, so a renamed or disabled segment does not flash. A width the style gives is shared by the segments.
+A `SegmentedControlItem` has a `value` (what choosing it sets the value to, unique among the items), a `title` (what the segment shows and what VoiceOver says), an optional `icon` (an [SF Symbol](https://developer.apple.com/sf-symbols/) shown in place of the title) and `disabled`. In Rust: `SegmentedControlItem::new(value, title).icon(name).disabled(true)`.
+
+New `items` change the segments in place: the same number of segments keeps the control as it is, so a renamed or disabled segment does not flash, and the selection stays with its `value` as segments move. A width the style gives is shared by the segments.
 
 ## Switch
 
@@ -197,9 +202,20 @@ Values are ISO strings in the mode's form, as HTML's date and time inputs take t
 - **The controls are registered by the apps `nsh` builds** (`nsh run`, `nsh package`). A native app that embeds NSH views in a build of its own registers its native components itself, so these controls show nothing there.
 - **The date pickers follow your app's language** (`setLocale`, your translations), on iOS and Android alike, and keep the user's 12- or 24-hour clock. On iOS a picker whose language is already the user's stays in the user's own locale, region settings included.
 
+## Moving to 0.4
+
+`SegmentedControl` takes the selected segment by its `value`, as `nsh/base`'s `Select` does, instead of its index:
+
+```diff
+-<SegmentedControl items={[{ title: "Light" }, { title: "Dark" }]} selectedIndex={index()} onChange={({ index: next }) => index.set(next)} />
++<SegmentedControl items={[{ value: "light", title: "Light" }, { value: "dark", title: "Dark" }]} value={value()} onChange={({ value: next }) => value.set(next)} />
+```
+
+In Rust, `SegmentedControlItem::new(title)` is `SegmentedControlItem::new(value, title)`, `.selected_index(index)` is `.value(Some(value))` and `on_change` gets a `&SharedString`. Without a `value` no segment is selected (it was the first).
+
 ## Moving from NSH core
 
-NSH up to 0.7 had these controls built in, in `nsh/mobile` (TSX) and `nsh_core::mobile` (Rust). They have moved here; the props, events and types are the same. To move:
+NSH up to 0.7 had these controls built in, in `nsh/mobile` (TSX) and `nsh_core::mobile` (Rust). They have moved here; the props, events and types are the same, but for `SegmentedControl`'s (see [Moving to 0.4](#moving-to-04)). To move:
 
 1. `nsh add nsh-system-controls`.
 2. Change the imports:

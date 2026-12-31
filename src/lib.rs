@@ -52,6 +52,11 @@ pub const SWITCH_COMPONENT: &str = "nsh-system-controls/switch";
 /// on iOS and Android.
 pub const DATE_TIME_PICKER_COMPONENT: &str = "nsh-system-controls/date-time-picker";
 
+/// The command that shows the app's value again (a switch's as a JSON bool,
+/// a segmented control's as the segment's index or `null`): sent after the
+/// app turned the user's change down.
+const SET_VALUE: &str = "setValue";
+
 #[native_module("nsh-system-controls")]
 fn native(registry: &mut Registry) {
     registry

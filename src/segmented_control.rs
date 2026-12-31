@@ -7,12 +7,15 @@ use nsh_core::{
     prelude::*,
 };
 
-use crate::SEGMENTED_CONTROL_COMPONENT;
+use crate::{SEGMENTED_CONTROL_COMPONENT, SET_VALUE};
 
 /// One segment of a [`SegmentedControl`].
 #[derive(Debug, Clone, Default, PartialEq, JsObject)]
 #[non_exhaustive]
 pub struct SegmentedControlItem {
+    /// What choosing it sets the value to (`value`, `onChange`): unique
+    /// among the items.
+    pub value: SharedString,
     /// Its title: what the segment shows and what VoiceOver says (with an
     /// icon, only what VoiceOver says).
     pub title: SharedString,
@@ -26,9 +29,10 @@ pub struct SegmentedControlItem {
 }
 
 impl SegmentedControlItem {
-    /// A segment titled `title`, with no icon.
-    pub fn new(title: impl Into<SharedString>) -> Self {
+    /// A segment of `value`, titled `title`, with no icon.
+    pub fn new(value: impl Into<SharedString>, title: impl Into<SharedString>) -> Self {
         Self {
+            value: value.into(),
             title: title.into(),
             ..Self::default()
         }
@@ -54,11 +58,10 @@ pub struct SegmentedControlProps {
     /// The segments, in order.
     #[prop(default)]
     pub items: Prop<Vec<SegmentedControlItem>>,
-    /// The selected segment, by index (default 0; one past the segments
-    /// selects none). The app owns it: the user's choice is reported with
-    /// `onChange`.
-    #[prop(default)]
-    pub selected_index: Prop<u32>,
+    /// The selected segment's `value`; `null` (the default), or a value no
+    /// segment has, selects none. The app owns it: the user's choice is
+    /// reported with `onChange`.
+    pub value: Prop<Option<SharedString>>,
     /// No segment can be chosen (default false): the system dims the
     /// control and VoiceOver says it is dimmed.
     #[prop(default)]
@@ -68,21 +71,21 @@ pub struct SegmentedControlProps {
 /// The events of a [`SegmentedControl`].
 #[derive(Debug, Clone, PartialEq, Event)]
 pub enum SegmentedControlEvent {
-    /// The user chose another segment: its index. The control shows the
-    /// choice at once, as the system's does; the app sets
-    /// `selectedIndex`.
-    #[args(index)]
-    Change(u32),
+    /// The user chose another segment: its value. The control shows the
+    /// choice at once, as the system's does; the app sets `value`, and a
+    /// value the app keeps moves the selection back.
+    #[args(value)]
+    Change(SharedString),
 }
 
 /// The system's segmented control: a `UISegmentedControl` on iOS (Liquid
 /// Glass on iOS 26 and later, the system's earlier look before), in the
 /// system's look, behavior, VoiceOver and keyboard focus. The app gives
-/// the segments (`items`), says which is selected (`selectedIndex`), hears
+/// the segments (`items`), says which is selected (`value`), hears
 /// the user's choice (`onChange`) and places the control with its `class`
 /// and `style`; its size is the system's where the style leaves it open (a
 /// width the style gives is shared by the segments). New `items` change
-/// the segments in place, and the selection follows `selectedIndex`. Other
+/// the segments in place, and the selection stays with `value`. Other
 /// platforms have no such control, nor does a terminal: there it takes no
 /// room and shows nothing, and the app shows its choice with `nsh/base`'s
 /// `ToggleGroup` or `RadioGroup`.
@@ -95,20 +98,45 @@ pub fn SegmentedControl(
         return view().hidden().into_element();
     }
     let items = props.items;
+    // The system's control knows its segments by index. As in `Switch`, a
+    // choice the app turned down is undone with a command once it answered:
+    // an unchanged `selectedIndex` is not sent again.
+    let handle = element_ref();
     native(SEGMENTED_CONTROL_COMPONENT)
+        .element_ref(&handle)
         .prop("items", move || items.with(|items| segments_json(items)))
         .prop("selectedIndex", move || {
-            JsonValue::from(props.selected_index.get())
+            let value = props.value.get();
+            items.with(|items| index_json(items, value.as_ref()))
         })
         .prop("disabled", move || JsonValue::Bool(props.disabled.get()))
         .on_native_event(move |event: &NativeEvent| {
             if &*event.name == "change"
                 && let Some(index) = event.data.as_u64()
+                && let Some(chosen) = items
+                    .get_untracked()
+                    .get(index as usize)
+                    .map(|item| item.value.clone())
             {
-                cx.emit(SegmentedControlEvent::Change(index as u32));
+                cx.emit(SegmentedControlEvent::Change(chosen.clone()));
+                after_answer(move || {
+                    let value = props.value.get_untracked();
+                    if value.as_ref() != Some(&chosen) {
+                        let index = index_json(&items.get_untracked(), value.as_ref());
+                        handle.command(SET_VALUE, index);
+                    }
+                });
             }
         })
         .into_element()
+}
+
+/// The index of the segment of `value` as the platform reads it: `null`
+/// where no segment has it.
+fn index_json(items: &[SegmentedControlItem], value: Option<&SharedString>) -> JsonValue {
+    value
+        .and_then(|value| items.iter().position(|item| item.value == *value))
+        .map_or(JsonValue::Null, JsonValue::from)
 }
 
 /// The segments as the platform reads them: `[{ title, icon?, disabled? }]`.
@@ -133,13 +161,13 @@ fn segments_json(items: &[SegmentedControlItem]) -> JsonValue {
 mod tests {
     use serde_json::json;
 
-    use super::{SegmentedControlItem, segments_json};
+    use super::{SegmentedControlItem, index_json, segments_json};
 
     #[test]
     fn segments_reach_the_platform_as_titles_icons_and_disabled() {
         let segments = [
-            SegmentedControlItem::new("Light").icon("sun.max"),
-            SegmentedControlItem::new("Dark").disabled(true),
+            SegmentedControlItem::new("light", "Light").icon("sun.max"),
+            SegmentedControlItem::new("dark", "Dark").disabled(true),
         ];
         assert_eq!(
             segments_json(&segments),
@@ -148,5 +176,16 @@ mod tests {
                 { "title": "Dark", "disabled": true },
             ])
         );
+    }
+
+    #[test]
+    fn a_value_reaches_the_platform_as_its_segments_index() {
+        let segments = [
+            SegmentedControlItem::new("light", "Light"),
+            SegmentedControlItem::new("dark", "Dark"),
+        ];
+        assert_eq!(index_json(&segments, Some(&"dark".into())), json!(1));
+        assert_eq!(index_json(&segments, Some(&"sepia".into())), json!(null));
+        assert_eq!(index_json(&segments, None), json!(null));
     }
 }

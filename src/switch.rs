@@ -7,11 +7,7 @@ use nsh_core::{
     prelude::*,
 };
 
-use crate::SWITCH_COMPONENT;
-
-/// The command that shows the app's value (a JSON bool) again: sent after
-/// the app turned a flip down.
-const SET_VALUE: &str = "setValue";
+use crate::{SET_VALUE, SWITCH_COMPONENT};
 
 /// The props of [`Switch`].
 #[derive(Debug, Clone, PartialEq, Props)]
